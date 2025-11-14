@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dash Hopper</title>
+    <!-- Load Tailwind CSS for simple styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Apply the Inter font and center the canvas */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fc;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+        }
+
+        /* Styling for the game container */
+        .game-container {
+            max-width: 95vw;
+            width: 700px; /* INCREASED SIZE: Was 500px, now 700px for better visibility */
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            border-radius: 1.5rem;
+            overflow: hidden;
+            background-color: #ffffff;
+            border: 4px solid #3b82f6; /* Accent border */
+        }
+
+        /* Canvas styling */
+        #gameCanvas {
+            display: block;
+            background-color: #e0f2fe; /* Light blue sky fallback */
+            cursor: pointer;
+            touch-action: manipulation; /* Prevent mobile gestures from interfering */
+            border-bottom: 4px solid #16a34a; /* Green ground line fallback */
+        }
+
+        /* Custom Modal Styling for Game Over/Start */
+        .game-modal {
+            transition: all 0.3s ease-in-out;
+            pointer-events: none;
+            opacity: 0;
+            backdrop-filter: blur(3px);
+            background-color: rgba(0, 0, 0, 0.4);
+        }
+
+        .game-modal.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        /* Button styling for initial start screen (no pulse needed once choices are available) */
+        .diff-button {
+            padding: 12px 24px;
+            font-weight: bold;
+            border-radius: 9999px;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+            transition: background-color 0.15s, transform 0.1s;
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Modal for Start/Game Over Screens -->
+    <div id="gameModal" class="game-modal fixed inset-0 z-50 flex items-center justify-center p-4 active">
+        <div class="bg-white p-8 rounded-xl shadow-2xl text-center max-w-sm w-full transform transition-transform duration-300 scale-100">
+            <h2 id="modalTitle" class="text-4xl font-extrabold mb-2 text-blue-600">Dash Hopper</h2>
+            <p id="modalMessage" class="text-lg text-gray-700 mb-6">Tap the screen or press space to jump! Avoid the red spikes and purple cogs.</p>
+            <div class="mb-4">
+                <p class="text-sm font-semibold text-gray-500">Your High Score:</p>
+                <p id="highScoreDisplay" class="text-3xl font-mono text-green-600">0</p>
+            </div>
+            
+            <!-- Difficulty Selection Buttons -->
+            <div id="difficultyButtons" class="space-y-3 sm:space-y-0 sm:space-x-3 flex flex-col sm:flex-row justify-center">
+                <button id="easyButton" class="diff-button bg-green-500 text-white hover:bg-green-600 shadow-md">Easy</button>
+                <button id="mediumButton" class="diff-button bg-yellow-500 text-gray-800 hover:bg-yellow-600 shadow-md">Medium</button>
+                <button id="hardButton" class="diff-button bg-red-500 text-white hover:bg-red-600 shadow-md">Hard</button>
+            </div>
+
+            <!-- Single Button for "Play Again" after Game Over -->
+            <button id="startButton" class="hidden diff-button mt-6 px-8 py-3 bg-blue-500 text-white font-bold text-xl shadow-lg shadow-blue-300">
+                Play Again
+            </button>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    // --- GAME CONFIGURATION: LEVELS ---
+    // These define the progression after the game starts
+    const LEVELS = [
+        // Level 0: Easy starting point (The Grasslands)
+        { name: "The Grasslands", threshold: 0, minGap: 180, maxGap: 230, speed: 3.5, typeOdds: 0, skyColor: '#e0f2fe', groundColor: '#4ade80', hillColor: '#16a34a' },
+        // Level 1: Medium starting point (Rocky Ascent)
+        { name: "Rocky Ascent", threshold: 800, minGap: 130, maxGap: 180, speed: 5.5, typeOdds: 0.2, skyColor: '#bfdbfe', groundColor: '#9ca3af', hillColor: '#4b5563' },
+        // Level 2: Hard starting point (Sky Dash)
+        { name: "Sky Dash", threshold: 2500, minGap: 160, maxGap: 210, speed: 7, typeOdds: 0.45, skyColor: '#a7f3d0', groundColor: '#06b6d4', hillColor: '#0891b2' },
+        // Level 3: Maximum difficulty (Extreme Speed)
+        { name: "Extreme Speed", threshold: 5000, minGap: 140, maxGap: 190, speed: 9, typeOdds: 0.6, skyColor: '#fee2e2', groundColor: '#f87171', hillColor: '#ef4444' }
+    ];
+
+    // --- GAME CONFIGURATION: DIFFICULTY PRESETS ---
+    const DIFFICULTIES = {
+        EASY: { name: "Easy", levelStart: 0 },   // Starts at The Grasslands parameters
+        MEDIUM: { name: "Medium", levelStart: 1 }, // Starts at Rocky Ascent parameters
+        HARD: { name: "Hard", levelStart: 2 }    // Starts at Sky Dash parameters
+    };
+    // --- END CONFIGURATION ---
+
+    // --- CANVAS AND GAME SETUP ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const gameModal = document.getElementById('gameModal');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalMessage = document.getElementById('modalMessage');
+    const highScoreDisplay = document.getElementById('highScoreDisplay');
+
+    // Button references
+    const easyButton = document.getElementById('easyButton');
+    const mediumButton = document.getElementById('mediumButton');
+    const hardButton = document.getElementById('hardButton');
+    const startButton = document.getElementById('startButton');
+    const difficultyButtonsDiv = document.getElementById('difficultyButtons');
+
+    // Game state variables
+    let game = {
+        running: false,
+        score: 0,
+        highScore: parseInt(localStorage.getItem('dashHopperHighScore') || 0),
+        frame: 0,
+        speed: 4,
+        groundY: 0,
+        currentLevelIndex: 0,
+        minGap: 0, // Initialized by difficulty
+        maxGap: 0, // Initialized by difficulty
+        typeOdds: 0, // Initialized by difficulty
+        nextObstacleTime: 0 // Timer for procedural generation
+    };
+
+    // Player object
+    let player = {
+        x: 50,
+        y: 0,
+        width: 30,
+        height: 30,
+        color: '#f97316', // Orange
+        velocityY: 0,
+        gravity: 0.8,
+        jumpForce: -15,
+        isJumping: false
+    };
+
+    // Obstacle array
+    let obstacles = [];
+
+    // Audio context and background music tracker
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    let bgm = null;
+
+    // --- GAME FUNCTIONS ---
+
+    // 1. Resize Canvas to be responsive
+    function resizeCanvas() {
+        const container = canvas.parentElement;
+        const containerWidth = container.clientWidth;
+        canvas.width = containerWidth;
+        canvas.height = containerWidth * 0.6;
+        game.groundY = canvas.height - 30; // 30px from bottom for ground line
+        
+        // Adjust player position only if not running
+        if (!game.running) {
+             player.y = game.groundY - player.height;
+        }
+    }
+
+    // 2. Player Jump Logic
+    function jump() {
+        // If the game isn't running, but the modal is closed, this is an error state.
+        if (!game.running) {
+            // We need a selection before starting, don't auto-start here anymore.
+            return;
+        }
+        if (!player.isJumping) {
+            player.velocityY = player.jumpForce;
+            player.isJumping = true;
+            playSound('jump');
+        }
+    }
+
+    // 3. Game Over Modal Display
+    function showModal(title, message) {
+        game.running = false;
+        if (game.score > game.highScore) {
+            game.highScore = game.score;
+            localStorage.setItem('dashHopperHighScore', game.highScore);
+        }
+        highScoreDisplay.textContent = game.highScore;
+
+        modalTitle.textContent = title;
+        modalMessage.textContent = `${message} Final Score: ${game.score}`;
+        
+        // Show only the "Play Again" button and hide difficulty buttons
+        startButton.textContent = "Play Again";
+        startButton.onclick = () => showDifficultySelection(); // Set Play Again button action
+        startButton.classList.remove('hidden');
+        difficultyButtonsDiv.classList.add('hidden');
+
+        gameModal.classList.add('active');
+        
+        // Stop background music
+        stopBGM();
+    }
+    
+    // Function to show the difficulty selection screen
+    function showDifficultySelection() {
+        modalTitle.textContent = "Dash Hopper";
+        modalMessage.textContent = "Select your starting difficulty level.";
+        
+        startButton.classList.add('hidden');
+        difficultyButtonsDiv.classList.remove('hidden');
+        
+        highScoreDisplay.textContent = game.highScore;
+        gameModal.classList.add('active');
+        draw(); // Redraw static screen
+    }
+
+    // 4. Game Start/Reset (now accepts a difficulty key)
+    function startGame(difficultyKey) {
+        // Load initial parameters based on the chosen difficulty
+        const preset = DIFFICULTIES[difficultyKey];
+        const initialLevel = LEVELS[preset.levelStart];
+
+        game.running = true;
+        game.score = 0;
+        game.frame = 0;
+        
+        // Initialize game parameters based on the chosen level's definition
+        game.currentLevelIndex = preset.levelStart;
+        game.speed = initialLevel.speed;
+        game.minGap = initialLevel.minGap;
+        game.maxGap = initialLevel.maxGap;
+        game.typeOdds = initialLevel.typeOdds;
+
+        player.y = game.groundY - player.height;
+        player.velocityY = 0;
+        player.isJumping = false;
+        obstacles = [];
+        game.nextObstacleTime = 60; // Initial delay
+        gameModal.classList.remove('active');
+        
+        // Start background music
+        playBGM();
+        
+        gameLoop(); // Start the loop
+    }
+
+    // 5. Obstacle Creation Function
+    function generateObstacle(level) {
+        // Use the typeOdds of the current level to determine if it's a flying obstacle
+        const type = Math.random() < level.typeOdds ? 1 : 0;
+        let obstacle;
+
+        if (type === 0) { // Ground Spike (type 0)
+            const height = Math.random() * (canvas.height * 0.2) + 20;
+            obstacle = {
+                x: canvas.width,
+                y: game.groundY - height, // This is the top point of the spike
+                width: 20,
+                height: height,
+                color: '#ef4444', // Red spike
+                type: 0 // Ground
+            };
+        } else { // Flying Obstacle (type 1)
+            // Position it mid-air, requiring the player to pass under or jump high
+            const floatingY = game.groundY - (Math.random() * (game.groundY * 0.4) + (game.groundY * 0.2));
+            obstacle = {
+                x: canvas.width,
+                y: floatingY,
+                width: 40,
+                height: 40, // Square bounding box for the cog
+                color: '#8b5cf6', // Purple floating box
+                type: 1 // Flying
+            };
+        }
+        obstacles.push(obstacle);
+    }
+
+    // 6. Update Game State
+    function update() {
+        if (!game.running) return;
+
+        // --- LEVEL PROGRESSION ---
+        const nextLevel = LEVELS[game.currentLevelIndex + 1];
+        if (nextLevel && game.score >= nextLevel.threshold) {
+            game.currentLevelIndex++;
+            console.log(`Level Up! Now in: ${LEVELS[game.currentLevelIndex].name}`);
+            
+            // Update game parameters to the new level's settings
+            const currentLevel = LEVELS[game.currentLevelIndex];
+            game.speed = currentLevel.speed;
+            game.minGap = currentLevel.minGap;
+            game.maxGap = currentLevel.maxGap;
+            game.typeOdds = currentLevel.typeOdds;
+        }
+
+        const currentLevel = LEVELS[game.currentLevelIndex];
+        
+        // Increase score
+        game.score++;
+
+        // Player movement (Gravity and Jumping)
+        player.velocityY += player.gravity;
+        player.y += player.velocityY;
+
+        // Check ground collision
+        if (player.y >= game.groundY - player.height) {
+            player.y = game.groundY - player.height;
+            player.velocityY = 0;
+            player.isJumping = false;
+        }
+
+        // --- OBSTACLE GENERATION ---
+        if (game.nextObstacleTime <= 0) {
+            // Use current level's type odds for generation
+            generateObstacle(currentLevel); 
+            
+            // Calculate next spawn time based on current level gaps and speed
+            const gap = Math.random() * (currentLevel.maxGap - currentLevel.minGap) + currentLevel.minGap;
+            game.nextObstacleTime = Math.floor(gap / game.speed);
+        } else {
+            game.nextObstacleTime--;
+        }
+
+        // --- OBSTACLE MOVEMENT & COLLISION ---
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            const obstacle = obstacles[i];
+            obstacle.x -= game.speed;
+
+            // Collision detection (Axis-Aligned Bounding Box - AABB)
+            if (player.x < obstacle.x + obstacle.width &&
+                player.x + player.width > obstacle.x &&
+                player.y < obstacle.y + obstacle.height &&
+                player.y + player.height > obstacle.y) {
+                // Collision detected!
+                playSound('hit');
+                showModal('Game Over!', `You were defeated in the ${currentLevel.name}!`);
+                return;
+            }
+
+            // Remove off-screen obstacles
+            if (obstacle.x + obstacle.width < 0) {
+                obstacles.splice(i, 1);
+            }
+        }
+
+        game.frame++;
+    }
+
+    // 7a. Draw the Dynamic Background (Parallax Effect)
+    function drawBackground(level) {
+        // Draw Sky
+        ctx.fillStyle = level.skyColor;
+        ctx.fillRect(0, 0, canvas.width, game.groundY);
+
+        // Draw distant Hills (slower movement for parallax)
+        ctx.fillStyle = level.hillColor;
+        const hillSpeed = game.speed * 0.4;
+        const offset = game.frame * hillSpeed % canvas.width;
+        const hillHeight = 50;
+
+        // Draw first set of hills
+        ctx.beginPath();
+        ctx.moveTo(0 - offset, game.groundY);
+        ctx.lineTo(canvas.width / 4 - offset, game.groundY - hillHeight);
+        ctx.lineTo(canvas.width / 2 - offset, game.groundY - hillHeight / 2);
+        ctx.lineTo(canvas.width * 3 / 4 - offset, game.groundY - hillHeight * 1.5);
+        ctx.lineTo(canvas.width + 50 - offset, game.groundY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Draw wrapping hills (to ensure smooth loop)
+        ctx.beginPath();
+        ctx.moveTo(0 - offset + canvas.width, game.groundY);
+        ctx.lineTo(canvas.width / 4 - offset + canvas.width, game.groundY - hillHeight);
+        ctx.lineTo(canvas.width / 2 - offset + canvas.width, game.groundY - hillHeight / 2);
+        ctx.lineTo(canvas.width * 3 / 4 - offset + canvas.width, game.groundY - hillHeight * 1.5);
+        ctx.lineTo(canvas.width + 50 - offset + canvas.width, game.groundY);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    // --- DRAWING FUNCTIONS FOR CUSTOM SHAPES ---
+
+    function drawPlayerShape(player) {
+        const x = player.x;
+        const y = player.y;
+        const w = player.width;
+        const h = player.height;
+        
+        ctx.fillStyle = player.color;
+        
+        // Draw the player as a simple, bold arrow pointing right
+        ctx.beginPath();
+        ctx.moveTo(x, y + h * 0.1);
+        ctx.lineTo(x + w, y + h / 2); // Point
+        ctx.lineTo(x, y + h * 0.9);
+        ctx.lineTo(x, y + h * 0.7);
+        ctx.lineTo(x + w * 0.7, y + h * 0.7);
+        ctx.lineTo(x + w * 0.7, y + h * 0.3);
+        ctx.lineTo(x, y + h * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        
+        // Simple shadow/outline
+        ctx.strokeStyle = '#c2410c';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+
+    function drawGroundSpike(obstacle) {
+        // obstacle.y is the tip of the spike
+        ctx.fillStyle = obstacle.color;
+        ctx.beginPath();
+        ctx.moveTo(obstacle.x, game.groundY); // Bottom Left (on ground line)
+        ctx.lineTo(obstacle.x + obstacle.width / 2, obstacle.y); // Top Point (at calculated y)
+        ctx.lineTo(obstacle.x + obstacle.width, game.groundY); // Bottom Right (on ground line)
+        ctx.closePath();
+        ctx.fill();
+
+        // White highlight for sharpness
+        ctx.fillStyle = 'white';
+        ctx.beginPath();
+        ctx.moveTo(obstacle.x + obstacle.width / 2, obstacle.y);
+        ctx.lineTo(obstacle.x + obstacle.width / 2 + 2, obstacle.y + 5);
+        ctx.lineTo(obstacle.x + obstacle.width / 2, obstacle.y + 5);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    function drawFlyingObstacle(obstacle) {
+        const cx = obstacle.x + obstacle.width / 2;
+        const cy = obstacle.y + obstacle.height / 2;
+        const numPoints = 6; // Hexagonal cog
+        const outerRadius = obstacle.width / 2;
+        const innerRadius = outerRadius * 0.7;
+        // Rotate the cog based on frame count
+        const rotation = game.frame * 0.05; 
+        
+        ctx.fillStyle = obstacle.color;
+        ctx.strokeStyle = '#581c87'; // Darker border
+        ctx.lineWidth = 2;
+
+        ctx.beginPath();
+        for(let i = 0; i < 2 * numPoints; i++) {
+            const angle = i * Math.PI / numPoints + rotation;
+            const r = (i % 2 === 0) ? outerRadius : innerRadius;
+            const x = cx + r * Math.cos(angle);
+            const y = cy + r * Math.sin(angle);
+            
+            if(i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+
+    // 7b. Draw Game Elements
+    function draw() {
+        // Get current level data based on index, even if the game is not running (for background colors)
+        const currentLevel = LEVELS[game.currentLevelIndex] || LEVELS[0]; 
+
+        // 1. Draw Background (Sky and Parallax Hills)
+        drawBackground(currentLevel);
+
+        // 2. Draw Ground
+        ctx.fillStyle = currentLevel.groundColor;
+        ctx.fillRect(0, game.groundY, canvas.width, canvas.height - game.groundY);
+
+        // 3. Draw Player
+        drawPlayerShape(player);
+
+        // 4. Draw Obstacles (Uses specific drawing functions now)
+        obstacles.forEach(obstacle => {
+            if (obstacle.type === 0) {
+                drawGroundSpike(obstacle);
+            } else {
+                drawFlyingObstacle(obstacle);
+            }
+        });
+
+        // 5. DRAW HUD ---
+        ctx.fillStyle = '#1e293b';
+
+        // Draw Score (Top Right)
+        ctx.font = 'bold 24px Inter';
+        ctx.textAlign = 'right';
+        ctx.fillText(`SCORE: ${game.score}`, canvas.width - 20, 30);
+
+        // Draw Level (Top Left)
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 18px Inter';
+        ctx.fillStyle = '#3b82f6';
+        ctx.fillText(`LEVEL: ${currentLevel.name}`, 20, 30);
+        
+        // Draw Muted Indicator (Bottom Left)
+        if (!bgm) {
+            ctx.font = '12px Inter';
+            ctx.fillStyle = 'rgba(100, 100, 100, 0.7)';
+            ctx.fillText('Muted: Interact to enable audio', 20, canvas.height - 10);
+        }
+    }
+
+    // 8. Main Game Loop
+    function gameLoop() {
+        if (game.running) {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+    }
+
+    // 9. Simple Sound Utility (using Web Audio API)
+
+    function playBGM() {
+        if (bgm) return; // Prevent multiple instances
+
+        try {
+            // Resume context if needed
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            // Simple, looping synth tone
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(110, audioContext.currentTime); // Low A2 note
+            gainNode.gain.setValueAtTime(0.05, audioContext.currentTime); // Very quiet volume
+
+            oscillator.loop = true;
+            oscillator.start(0);
+
+            bgm = { oscillator, gainNode };
+
+        } catch (e) {
+            console.error("BGM playback error:", e);
+        }
+    }
+
+    function stopBGM() {
+        if (bgm) {
+            bgm.oscillator.stop(0);
+            bgm = null;
+        }
+    }
+
+    function playSound(type) {
+        try {
+            // Ensure audio context is resumed (for iOS/Chrome auto-play policies)
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            switch (type) {
+                case 'jump':
+                    oscillator.type = 'sine';
+                    oscillator.frequency.setValueAtTime(440, audioContext.currentTime);
+                    gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.15);
+                    oscillator.start();
+                    oscillator.stop(audioContext.currentTime + 0.15);
+                    break;
+                case 'hit':
+                    oscillator.type = 'sawtooth';
+                    oscillator.frequency.setValueAtTime(120, audioContext.currentTime);
+                    gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.3);
+                    oscillator.start();
+                    oscillator.stop(audioContext.currentTime + 0.3);
+                    break;
+            }
+        } catch (e) {
+            console.error("Audio playback error:", e);
+        }
+    }
+
+
+    // --- INITIALIZATION AND EVENT LISTENERS ---
+
+    // Set up initial high score display
+    highScoreDisplay.textContent = game.highScore;
+
+    // Handle resizing
+    window.addEventListener('resize', resizeCanvas);
+
+    // Initial canvas setup
+    resizeCanvas();
+    // Start by showing the difficulty selection
+    showDifficultySelection(); 
+
+    // Input listeners for difficulty buttons
+    easyButton.addEventListener('click', () => startGame('EASY'));
+    mediumButton.addEventListener('click', () => startGame('MEDIUM'));
+    hardButton.addEventListener('click', () => startGame('HARD'));
+
+    // Handle tap/click on the canvas itself (mobile friendly)
+    canvas.addEventListener('click', jump);
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault(); // Prevent scrolling on touch
+        jump();
+    });
+
+    // Handle spacebar press
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' && game.running) { // Only jump if the game is running
+            e.preventDefault();
+            jump();
+        }
+    });
+
+    // Start the animation on window load.
+    window.onload = function () {
+        resizeCanvas();
+    }
+</script>
+</body>
+</html>
